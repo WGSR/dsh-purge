@@ -28,8 +28,8 @@ test('recon 默认角色稿保留 GET 取头与 HEAD 复核规则', () => {
 test('包版本、发布说明和升级文档一致', () => {
   const pkg = JSON.parse(read('package.json'))
   const notes = read('release-notes.md')
-  assert.equal(pkg.version, '1.2.0')
-  assert.ok(notes.startsWith(`# ${pkg.version}\n`))
+  assert.ok(/^1\.2\.\d+$/.test(pkg.version), `版本号形态异常：${pkg.version}`)
+  assert.ok(notes.startsWith(`# ${pkg.version}\n`), 'release-notes 顶部版本与 package.json 不一致')
   assert.equal(pkg.scripts.test, 'node --test test/*.test.mjs')
   const upgrade = read('docs/UPGRADE-1.2.0.md')
   assert.ok(upgrade.includes('assets.db.pre-1.2.0'))

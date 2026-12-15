@@ -1,3 +1,17 @@
+# 1.2.1
+
+## 修复：预设被判 registered-broken（红队模式显示「不可用」）
+
+1.2.0 把作战编排工具拆到 `tool-operations.js` 后，`tools.js` 末行注册时传入了一个**从未定义的标识符** `storeForSid`，`apply()` 一执行就抛 `ReferenceError: storeForSid is not defined`，宿主据此把整个预设标成 `registered-broken`，红队模式在预设列表里直接变「不可用」，模型侧则表现为 `redteam_doctor` 等工具全部不存在。
+
+- 改为 `storeForExec(exec) = { store, id: resolveEngagement(store, exec) }`，复用本文件已有的「会话 → 靶标」解析，不另建指针。
+- 同时修掉一处隐患：原先只把 `exec.sessionId` 传下去，父链信息丢失，子智能体可能解析到错误靶标；现在整份 `exec` 传入，绑定解析与其它工具完全一致。
+- 新增 `test/tools-activation.test.mjs`：用桩补上 `@deepseek-ai/dsh-tools` 与 `ctx`，**真的执行一遍 `apply()` 的全部注册语句**，并核对 12 个作战编排工具都在注册表里。这类「单测绕过了模块激活路径」的缺陷从此会被 CI 挡下。
+
+### 升级
+
+覆盖 `node_modules/dsh-purge` 后重启 DSH 即可，无需迁移数据；`assets.db` 保持 1.2.0 结构。回滚见 `docs/UPGRADE-1.2.0.md`。
+
 # 1.2.0
 
 ## 作战证据与可恢复任务升级

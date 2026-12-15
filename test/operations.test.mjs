@@ -178,7 +178,10 @@ test('工具注册面与 Store 闭环连通', async () => {
   const ctx = { tools: { register: (definition) => definitions.push(definition) } }
   registerOperationsTools({
     ctx, defineTool: (definition) => definition, withStructuredErrors: (definition) => definition,
-    storeForSid: () => ({ store, id }),
+    storeForExec: (exec) => {
+      assert.equal(exec.sessionId, 'test-root-session')
+      return { store, id }
+    },
   })
   assert.equal(definitions.length, 12)
   assert.equal(new Set(definitions.map((definition) => definition.name)).size, 12)
