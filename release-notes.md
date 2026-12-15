@@ -1,3 +1,16 @@
+# 1.2.2
+
+## 修复：1.2.0 新增工具在宿主侧报 `content.some is not a function`
+
+1.2.0 把作战编排工具拆到 `tool-operations.js` 时，把 `text()` 写成了 `JSON.stringify`，导致 `output.render` 返回**字符串**；而 dsh 宿主期望 render 返回 content 块数组 `[{ type: 'text', text }]`，拿到字符串后去调 `content.some(...)`，直接抛 `content.some is not a function`。表现为：预设注册正常、工具列表里能看到 `redteam_doctor / evidence_* / task_* / trace_list / next_action`，但一调用就红叉，靶标库和会话绑定都没问题。
+
+- `text()` 改回与 `tools.js` 一致的约定：execute 回 JSON 字符串，render 包成 `[{ type: 'text', text }]`。
+- 回归测试新增 render 形态断言：每个工具的 render 必须返回非空的 text 块数组；变异验证旧写法会被该断言拦下。
+
+### 升级
+
+覆盖 `node_modules/dsh-purge` 后重启 DSH 即可，无数据迁移。回滚见 `docs/UPGRADE-1.2.0.md`。
+
 # 1.2.1
 
 ## 修复：预设被判 registered-broken（红队模式显示「不可用」）

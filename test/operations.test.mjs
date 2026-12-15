@@ -185,6 +185,15 @@ test('工具注册面与 Store 闭环连通', async () => {
   })
   assert.equal(definitions.length, 12)
   assert.equal(new Set(definitions.map((definition) => definition.name)).size, 12)
+  /* render 必须返回 content 块数组：返回字符串会被宿主当数组遍历，抛
+     "content.some is not a function"（1.2.0 回归，见 tool-operations.js 头注）。 */
+  for (const definition of definitions) {
+    const blocks = definition.output.render({}, 'render-probe')
+    assert.ok(Array.isArray(blocks), `${definition.name} 的 render 必须返回数组`)
+    assert.ok(blocks.length > 0, `${definition.name} 的 render 结果为空`)
+    assert.ok(blocks.every((block) => block.type === 'text' && typeof block.text === 'string'),
+      `${definition.name} 的 render 块形态异常`)
+  }
   assert.equal(definitions.find((definition) => definition.name === 'redteam_evidence_add').parameters.label.required, true)
   const byName = Object.fromEntries(definitions.map((definition) => [definition.name, definition]))
   const exec = { sessionId: 'test-root-session' }
