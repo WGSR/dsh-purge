@@ -1,3 +1,28 @@
+# 1.2.0
+
+## 作战证据与可恢复任务升级
+
+- 新增证据台账 `evidence`：保存原始内容、命令、结果、来源、实体关联、字节数与 SHA-256。HTTP 证据、截图和攻击步骤会自动同步进台账，重复迁移不会重复建档。
+- 漏洞和计分记录新增可选 `evidence_id`；`redteam_evidence_audit` 列出已确认/已利用漏洞及有效计分记录的证据缺口。旧记录继续可读，不会被自动伪标为已验证。
+- 新增可恢复任务状态机：queued / leased / running / waiting_user / blocked / retryable / completed / failed / cancelled。相同角色、目标和向量的活动任务自动去重。
+- 任务租约使用随机令牌，默认 15 分钟，执行并发硬限 3 个；过期租约可恢复，达到最大尝试次数后失败。非法状态跳转和错误租约令牌会被拒绝。
+- 新任务目标按 engagement 的授权范围校验，支持 IPv4 CIDR、URL、精确域名和通配域名。整个授权范围的任务必须显式标记 `scope_wide=true`。
+- 完成任务必须提交有效 `evidence_ids`；属于其他任务的证据、其他 IP 的证据都不能借用。没有证据时只能等待、重试或失败，不能标完成。
+- 新增结构化 `operation_trace`，记录任务和证据的状态变化，不复制证据正文。
+- 新增 `redteam_doctor`：检查 SQLite、外键、授权范围、五个执行角色稿、任务状态、证据缺口和过期租约。
+- 新增 `redteam_next_action`：根据资产、端口、指纹、漏洞、权限和证据缺口给出只读建议；利用类建议显式要求用户确认，不会自动执行。
+- 主会话默认提示词加入任务闭环；保留原有真实子智能体名额闸门。任务租约不会替代子智能体调度，也不会主动扫描或利用目标。
+
+### 新增工具
+
+`redteam_evidence_add/list/get/audit`、`redteam_task_create/list/lease/update/recover`、`redteam_trace_list`、`redteam_doctor`、`redteam_next_action`。
+
+### 兼容、测试与回滚
+
+- 迁移只新增表和 `vuln.evidence_id` / `score_hit.evidence_id` 两列，不删除旧字段。打开旧靶标前仍应备份 `assets.db`。
+- 新增 Node 自动化测试，覆盖真实建库、重复迁移、证据哈希、三类证据自动同步、任务全生命周期、跨目标证据、授权范围、并发与过期恢复、建议去重和工具注册。
+- 升级与回滚步骤见 `docs/UPGRADE-1.2.0.md`。
+
 # 1.1.71
 
 ## 中文

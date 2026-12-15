@@ -32,3 +32,16 @@ default-prompt-inject.md
 /official-harness-payload.7z
 *.asar
 *.asar.bak
+
+# 作战数据、原始证据与本机凭据不属于源码仓库
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+assets.db
+assets.db-*
+knowledge.db
+knowledge.db-*
+engagements/
+runs/

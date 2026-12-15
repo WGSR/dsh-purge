@@ -289,12 +289,10 @@
   config:
     # 官方 experimental-agent-team-profile 会在 profile 层 disabled 掉同名行。
     # 红队必须显式 disabled: false，否则只有 spawn_teammate，指挥按 subagent 派活会失败。
+    # 0.2.2 起 send_message / interrupt_agent / list_agents 由主入口一起注册，
+    # 子路径 './list-agents' 已从 package exports 移除（旧写法会 "never started"）。
     - id: tool-subagent-control
       name: '@deepseek-ai/dsh-tool-subagent-control'
-      disabled: false
-
-    - id: tool-subagent-list-agents
-      name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       disabled: false
 
     - id: tool-subagent
@@ -310,14 +308,10 @@
         # 工具目录里摘掉，子智能体连看都看不到 subagent / subagent_fork / workflow / ralph。
         # maxDepth 同时收成 1 作为二道保险（默认 3 层太深，会白吃并发预算与上下文）。
         maxDepth: 1
-        # 注意：不能 deny `subagent` —— 它是这一行自己注册的 scoped 工具，不在全局工具库里，
-        # 写进 deny 会让 tools.restrict() 校验失败、整个委派路径报 "unknown global tool"（v0.8.0 踩过）。
-        # 子智能体拿不到 subagent_fork/workflow/ralph，加上 maxDepth: 1，实际已无派发能力。
-        toolFilter:
-          deny:
-            - subagent_fork
-            - workflow
-            - ralph
+        # 0.2.2 起 toolFilter / persona 已从工具配置中移除，加载时直接抛迁移错误。
+        # 子级现在由 Agent Preset 组合 persona 与工具（<a>selecting-a-child-preset</a>）：
+        # 需要收窄子级工具时，另建一个只含所需工具行的 preset，再用 agentPreset 指过去。
+        # 这里不指认子级 preset，子级沿用父级当前 preset 代际；maxDepth: 1 保证无法再往下派发。
 
     # Fork omits model selection so provider/model stay equal to the parent and
     # the inherited history remains eligible for KV Cache reuse. This preset

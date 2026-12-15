@@ -30,5 +30,17 @@ enabled: true
 
 `setup.sh` 不下载 dirsearch。`清单.md` 是说明文件，缺了不代表扫描器没装。Windows 与 ARM 构建也不在安装脚本里。
 
+## HTTP 取头铁律（务必遵守）
+判断 Web 面是否存活，**一律用 GET 取响应头**，不要用 `curl -I` / `-sI`（HEAD）：
+
+```bash
+curl -sS -D - -o /dev/null --connect-timeout 8 --max-time 15 http://<target>/
+```
+
+- 很多嵌入式固件（GoAhead、部分腾达/大华/IPC 设备）**会直接丢弃 HEAD 请求**：表现为连接建立后长时间无响应、`curl: (28) ... Timeout`，此时目标其实是活的。
+- HEAD 超时后**必须立刻补一次 GET 等价取头**，再下"不可达"结论；只凭 HEAD 超时判死是错误结论。
+- 记录结论时写明用的方法：`GET 取头 → HTTP/1.1 302，Server: GoAhead-http`；若 GET 也失败，才写"不可达"并附 curl 退出码。
+- 仅取头不落 body（`-o /dev/null`），不做写请求、不登录；需要页面指纹时再单独只读 GET 取前几 KB。
+
 ## 落库要求
 provenance = `active`，tool = `nmap`/`masscan`，记录 scan_run。

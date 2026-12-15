@@ -21,11 +21,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Syntax-check plugin entry
+      - name: Test and syntax-check plugin entry
         run: |
+          npm test
           node --check lib/index.js
           node --check lib/core.js
           node --check lib/reapply.js
+          node --check lib/redteam/operations.js
+          node --check lib/redteam/tool-operations.js
           node --input-type=module -e "import './lib/index.js'"
 
       - name: Publish GitHub Release
