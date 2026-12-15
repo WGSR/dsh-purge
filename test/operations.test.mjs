@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RedteamStore } from '../lib/redteam/store-core.js'
 import { targetInScope } from '../lib/redteam/operations.js'
 import { registerOperationsTools } from '../lib/redteam/tool-operations.js'
+import { scanOrphans } from '../lib/redteam/orphans.js'
 
 const roots = []
 const stores = []
@@ -183,8 +184,8 @@ test('工具注册面与 Store 闭环连通', async () => {
       return { store, id }
     },
   })
-  assert.equal(definitions.length, 12)
-  assert.equal(new Set(definitions.map((definition) => definition.name)).size, 12)
+  assert.equal(definitions.length, 13)
+  assert.equal(new Set(definitions.map((definition) => definition.name)).size, 13)
   /* render 必须返回 content 块数组：返回字符串会被宿主当数组遍历，抛
      "content.some is not a function"（1.2.0 回归，见 tool-operations.js 头注）。 */
   for (const definition of definitions) {
@@ -204,4 +205,121 @@ test('工具注册面与 Store 闭环连通', async () => {
   await byName.redteam_task_update.execute({ task_id: leased.id, status: 'running', lease_token: leased.lease_token }, exec)
   const done = JSON.parse(await byName.redteam_task_update.execute({ task_id: leased.id, status: 'completed', lease_token: leased.lease_token, evidence_ids: [evidenceResult.evidence_id] }, exec))
   assert.equal(done.task.status, 'completed')
+})
+
+test('任务在途快照落库，心跳失联后回收并保留快照', () => {
+  const { store, id } = fixture()
+  store.evidenceAdd(id, { kind: 'command', label: 'scan evidence', command: 'nmap', result: 'ok' })
+  const t = store.taskCreate(id, { role: 'recon', title: 'segment scan', target: '192.168.1.10', vector: 'seg-a' })
+  const leased = store.taskLease(id, { task_id: t.id, owner: 'agent-1' })
+  const running = store.taskUpdate(id, leased.id, {
+    status: 'running', lease_token: leased.lease_token, heartbeat: true,
+    inflight: { tool: 'nmap', call_id: 'call_x', command: 'nmap 1-64', artifacts: ['lan-disc-a.xml'] },
+  })
+  assert.equal(running.status, 'running')
+  assert.ok(running.last_heartbeat_at, '心跳时间应落库')
+  assert.equal(running.inflight.call_id, 'call_x')
+  assert.equal(running.inflight.artifacts[0], 'lan-disc-a.xml')
+
+  /* 心跳拨到宽限之外，模拟引擎中断 / 执行者失联。 */
+  store.db(id).prepare('UPDATE task SET last_heartbeat_at=? WHERE id=?')
+    .run(new Date(Date.now() - 3600_000).toISOString(), running.id)
+  const recovered = store.taskRecover(id)
+  assert.equal(recovered.length, 1)
+  assert.equal(recovered[0].status, 'retryable')
+  assert.equal(recovered[0].inflight.call_id, 'call_x', '回收后快照仍保留，便于续跑')
+  assert.match(recovered[0].error, /中断|失联/)
+  const trace = store.traceList(id, { task_id: running.id })
+  assert.ok(trace.some((event) => event.event_type === 'task.interrupted'), '中断应写入轨迹')
+
+  /* 非法 inflight 形态必须拒绝，不能写进台账。 */
+  const again = store.taskLease(id, { task_id: t.id, owner: 'agent-2' })
+  assert.throws(() => store.taskUpdate(id, again.id, { status: 'running', lease_token: again.lease_token, inflight: 'nmap' }), /inflight 必须是对象/)
+})
+
+function writeCache(dir, file, payload) {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${file}.json`), JSON.stringify(payload), 'utf8')
+}
+
+function cachePayload({ mode, label, settledMs, pendingCalls, activeThrough, lastTurnCompleted, catalog }) {
+  const rows = {}
+  if (mode) rows.subagent = { val: { identity: { mode, label } } }
+  if (catalog) rows.subagentCatalog = { val: { head: { values: catalog } } }
+  rows.subagentTiming = {
+    val: {
+      descriptorSeen: true, settledMs,
+      ...(activeThrough ? { active: { through: activeThrough } } : {}),
+      ...(lastTurnCompleted !== undefined ? { lastTurnCompleted } : {}),
+    },
+  }
+  rows.sessionStats = { val: { pendingCalls } }
+  return { record: { identity: { createdAt: 1797305060547 }, rows } }
+}
+
+test('孤儿扫描：中断 / 失联 / 健康 / 主会话分类正确，父子目录可反查', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-purge-orphans-'))
+  try {
+    writeCache(dir, 'parent', cachePayload({
+      catalog: [{ childId: 'child-interrupted', childCreatedAt: 1797305060547, mode: 'continuable', label: '局域网扫描' }],
+      settledMs: 0, pendingCalls: {},
+    }))
+    writeCache(dir, 'child-interrupted', cachePayload({
+      mode: 'continuable', label: '局域网扫描', settledMs: 0,
+      pendingCalls: { call_8abe6cd5: 1797305653703 }, activeThrough: 1797305653755,
+    }))
+    writeCache(dir, 'child-healthy', cachePayload({
+      mode: 'continuable', label: '被动收集', settledMs: 421119, pendingCalls: {},
+    }))
+    writeCache(dir, 'child-abandoned', cachePayload({
+      mode: 'continuable', label: '遗留任务', settledMs: 0,
+      pendingCalls: {}, activeThrough: 1797305600000, lastTurnCompleted: false,
+    }))
+    writeCache(dir, 'main-session', cachePayload({ settledMs: 0, pendingCalls: {} }))
+
+    const scan = scanOrphans({ sessionsDir: dir, now: 1797306000000 })
+    assert.equal(scan.scanned, 5)
+    assert.equal(scan.healthy, 1)
+    assert.equal(scan.orphans.length, 2)
+    const interrupted = scan.orphans.find((o) => o.kind === 'interrupted')
+    const abandoned = scan.orphans.find((o) => o.kind === 'abandoned-continuable')
+    assert.ok(interrupted, '在途调用未落结果应判为 interrupted')
+    assert.equal(interrupted.parentId, 'parent', '应从父目录 catalog 反查父会话')
+    assert.equal(interrupted.pendingCalls[0].callId, 'call_8abe6cd5')
+    assert.ok(abandoned, '未回传收尾应判为 abandoned-continuable')
+    assert.equal(scan.orphans.every((o) => o.ageMs !== null), true)
+
+    const missing = scanOrphans({ sessionsDir: join(tmpdir(), 'dsh-purge-no-such-dir-xyz') })
+    assert.equal(missing.missing, true)
+    assert.deepEqual(missing.orphans, [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('doctor 与 next_action 带出未闭环子代理提醒', () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-purge-home-'))
+  const sessionsDir = join(home, 'storages', 'session_projcache', 'sessions')
+  writeCache(sessionsDir, 'child-interrupted', cachePayload({
+    mode: 'continuable', label: '局域网扫描', settledMs: 0,
+    pendingCalls: { call_x: 1797305653703 }, activeThrough: 1797305653755,
+  }))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const { store, id } = fixture()
+    const doctor = store.doctor(id)
+    assert.equal(doctor.orphans.count, 1)
+    assert.equal(doctor.orphans.interrupted, 1)
+    assert.equal(doctor.orphans.items[0].childId, 'child-interrupted')
+    assert.ok(doctor.orphans.advice.includes('不会被插件自动唤醒'))
+
+    const next = store.nextActions(id)
+    const advisory = next.actions.find((action) => action.vector === 'orphan-recovery')
+    assert.ok(advisory, 'next_action 应给出孤儿回收建议')
+    assert.equal(advisory.orphans[0].childId, 'child-interrupted')
+  } finally {
+    process.env.DSH_HOME = previousHome
+    rmSync(home, { recursive: true, force: true })
+  }
 })
